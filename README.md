@@ -6,40 +6,74 @@ Trình duyệt Android ưu tiên tốc độ, riêng tư và bảo mật.
 - **Chặn quảng cáo:** uBlock Origin đóng gói sẵn, quản lý danh sách lọc trong menu "Cài đặt chặn quảng cáo"
 - **UI:** Kotlin, Jetpack Compose
 
+## Tính năng
+
+- Nhiều thẻ, thẻ ẩn danh (chặn chụp màn hình), khôi phục thẻ khi mở lại
+- Dấu trang, lịch sử, tìm trong trang, chế độ trang cho máy tính, chia sẻ
+- Tải tệp (có hỏi trước), tải file lên, hộp thoại và menu chọn của trang web
+- Quyền vị trí, camera, micro: hỏi từng lần
+- Video toàn màn hình, đặt làm trình duyệt mặc định
+- Chọn công cụ tìm kiếm: DuckDuckGo, Brave, Startpage, Google
+
 ## Mặc định riêng tư và bảo mật
 
-- Chế độ chỉ HTTPS
+- Chế độ chỉ HTTPS (tắt được trong Cài đặt)
 - Chống theo dõi mức Strict, cô lập cookie bên thứ ba theo từng trang
 - Gửi tín hiệu Global Privacy Control
-- Tắt sao lưu và chuyển dữ liệu ứng dụng
-- Tắt gỡ lỗi từ xa và `about:config`
-- Tìm kiếm bằng DuckDuckGo
+- Chặn popup không do người dùng bấm, từ chối quyền thông báo
+- Tắt sao lưu và chuyển dữ liệu ứng dụng, tắt gỡ lỗi từ xa và `about:config`
 
-## Chưa hỗ trợ
+## Hạn chế
 
-Nhiều tab, bookmark, lịch sử, tải tệp, chọn tệp để tải lên, hộp thoại của trang web
-(`alert`, `confirm`, đăng nhập HTTP), cấp quyền camera/micro/vị trí.
+- Tệp đang tải sẽ dừng nếu Android tắt hẳn ứng dụng; chưa có trình quản lý tải xuống.
+- Chưa hỗ trợ video có bản quyền (DRM).
+- Chưa đồng bộ, chưa có gợi ý khi gõ địa chỉ, chưa hỗ trợ thông báo web.
 
-## Build
+## Tải và cài
 
-APK được build bởi GitHub Actions: vào tab **Actions**, mở lần chạy mới nhất và tải
-`PriBrowser-arm64` (đa số điện thoại) trong mục **Artifacts**.
+Vào tab **Actions**, mở lần chạy mới nhất, tải `PriBrowser-arm64` (đa số điện thoại) trong
+mục **Artifacts**. Khi đã có khóa ký, bản phát hành nằm ở mục **Releases**.
 
-Build trên máy (cần JDK 17 và Android SDK 37.2):
+Dung lượng chủ yếu đến từ engine GeckoView.
+
+## Khóa ký và phát hành
+
+Không có khóa ký, mỗi lần CI chạy sẽ ký bằng khóa tạm nên phải gỡ bản cũ trước khi cài.
+Tạo khóa một lần (ví dụ trong Termux, sau `pkg install openjdk-17`):
 
 ```
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+keytool -genkeypair -v -keystore pribrowser.jks -alias pribrowser -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 pribrowser.jks
 ```
 
-Đây là bản debug: không dùng để đo hiệu năng. Mỗi lần CI chạy sẽ ký bằng khóa debug
-mới, nên cần gỡ bản cũ trước khi cài bản mới.
+Thêm vào **Settings → Secrets and variables → Actions**:
+
+| Secret | Giá trị |
+| --- | --- |
+| `PRIBROWSER_KEYSTORE_BASE64` | kết quả lệnh `base64` |
+| `PRIBROWSER_KEYSTORE_PASSWORD` | mật khẩu kho khóa |
+| `PRIBROWSER_KEY_ALIAS` | `pribrowser` |
+| `PRIBROWSER_KEY_PASSWORD` | mật khẩu khóa (thường trùng mật khẩu kho) |
+
+Giữ file `.jks` và mật khẩu ở nơi an toàn, **không commit vào repo**. Mất khóa thì người
+dùng không cập nhật đè được nữa. Để phát hành, tạo tag `v0.2.0` và đẩy lên.
+
+## Build trên máy
+
+Cần JDK 17 và Android SDK 37.2:
+
+```
+./gradlew :app:testDebugUnitTest :app:assembleRelease
+```
 
 ## Cấu trúc
 
 ```
 app/src/main/java/io/github/honghoaibao/pribrowser/
   engine/   GeckoRuntime, thiết lập riêng tư, cài uBlock Origin
-  browser/  Trạng thái tab, xử lý địa chỉ
+  browser/  Thẻ, yêu cầu từ trang web, xử lý địa chỉ
+  data/     Dấu trang, lịch sử, cài đặt
+  downloads/ Lưu tệp tải về
   ui/       Giao diện Compose
 ```
 

@@ -26,8 +26,39 @@ android {
         applicationId = "io.github.honghoaibao.pribrowser"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    // The release key is supplied by the environment (CI secrets), never by the repository.
+    // Without it, release builds are signed with a debug key and are only for testing.
+    val keystorePath = System.getenv("PRIBROWSER_KEYSTORE")
+    if (!keystorePath.isNullOrEmpty()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("PRIBROWSER_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PRIBROWSER_KEY_ALIAS")
+                keyPassword = System.getenv("PRIBROWSER_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    // Compress native libraries inside the APK: a much smaller download, at the cost
+    // of extracting them at install time.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     splits {
@@ -49,6 +80,8 @@ android {
     }
 
     androidResources {
+        // The UI is Vietnamese; drop the other translations shipped by libraries.
+        localeFilters += listOf("vi", "en")
         // AAPT's default pattern drops directories starting with "_", which would
         // silently remove the extension's _locales folder and break uBlock Origin.
         ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
@@ -114,6 +147,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.geckoview)
 

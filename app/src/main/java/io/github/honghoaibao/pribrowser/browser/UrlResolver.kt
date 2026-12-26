@@ -4,7 +4,7 @@ import java.net.URLEncoder
 
 /** Turns address bar input into a URL to load. */
 object UrlResolver {
-    private const val SEARCH_URL = "https://duckduckgo.com/?q="
+    private const val DEFAULT_SEARCH_URL = "https://duckduckgo.com/?q="
 
     private val webUrl = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE)
 
@@ -21,13 +21,13 @@ object UrlResolver {
      * addresses; anything else (including javascript:, file: and data:) is
      * sent to the search engine as text.
      */
-    fun resolve(input: String): String? {
+    fun resolve(input: String, searchUrl: String = DEFAULT_SEARCH_URL): String? {
         val text = input.trim()
         return when {
             text.isEmpty() -> null
             isWebUrl(text) -> text
             bareHost.matches(text) -> "https://$text"
-            else -> SEARCH_URL + URLEncoder.encode(text, "UTF-8")
+            else -> searchUrl + URLEncoder.encode(text, "UTF-8")
         }
     }
 

@@ -1,0 +1,28 @@
+package io.github.honghoaibao.pribrowser.browser
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.mozilla.geckoview.GeckoSession
+
+data class TabState(
+    val url: String = "",
+    val title: String = "",
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val isLoading: Boolean = false,
+    val progress: Int = 0,
+    val isSecure: Boolean = false,
+    val isCrashed: Boolean = false,
+    val isDesktopMode: Boolean = false,
+    val isFullScreen: Boolean = false,
+)
+
+/** One browser tab. Its session is opened only when the tab is first shown. */
+class Tab(val id: Long, val isPrivate: Boolean, session: GeckoSession) {
+    var session by mutableStateOf(session)
+    var state by mutableStateOf(TabState())
+
+    /** Address to load once the tab is shown and the ad blocker is ready. */
+    var pendingUrl: String? = null
+}
