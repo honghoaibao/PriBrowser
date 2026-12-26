@@ -117,7 +117,7 @@ private fun FilePicker(viewModel: BrowserViewModel) {
             // Pages may list extensions (".pdf"), which the system picker cannot filter on.
             val requested = prompt.mimeTypes.orEmpty()
             val types = if (requested.isNotEmpty() && requested.all { '/' in it }) {
-                requested.copyOf()
+                requested.toList().toTypedArray()
             } else {
                 arrayOf("*/*")
             }
