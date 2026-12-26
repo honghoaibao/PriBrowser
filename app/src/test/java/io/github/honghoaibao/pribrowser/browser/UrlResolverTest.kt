@@ -43,4 +43,19 @@ class UrlResolverTest {
             assertEquals(true, result.startsWith("https://duckduckgo.com/?q="))
         }
     }
+
+    @Test
+    fun displayAddressShowsOnlyTheHostOfSecurePages() {
+        assertEquals("example.com", UrlResolver.displayAddress("https://www.example.com/a?b=c"))
+        assertEquals("evil.test", UrlResolver.displayAddress("https://bank.test@evil.test/login"))
+        assertEquals("http://example.com/", UrlResolver.displayAddress("http://example.com/"))
+        assertEquals("", UrlResolver.displayAddress(""))
+    }
+
+    @Test
+    fun siteLetterSkipsTheScheme() {
+        assertEquals("E", UrlResolver.siteLetter("https://www.example.com"))
+        assertEquals("N", UrlResolver.siteLetter("http://news.test"))
+        assertEquals("•", UrlResolver.siteLetter(""))
+    }
 }

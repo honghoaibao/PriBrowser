@@ -55,6 +55,21 @@ class BrowserDatabase(context: Context) :
             }
         }
 
+    /** Visited or bookmarked pages whose address or title contains [text], newest first. */
+    fun search(text: String, limit: Int): List<PageEntry> {
+        val escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        val pattern = "%$escaped%"
+        val sql = "SELECT url, title, MAX(updated_at) AS latest FROM " +
+            "(SELECT * FROM ${Table.BOOKMARKS.tableName} UNION ALL SELECT * FROM ${Table.HISTORY.tableName}) " +
+            "WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' " +
+            "GROUP BY url ORDER BY latest DESC LIMIT $limit"
+        return readableDatabase.rawQuery(sql, arrayOf(pattern, pattern)).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(PageEntry(cursor.getString(0), cursor.getString(1)))
+            }
+        }
+    }
+
     fun remove(table: Table, url: String) {
         writableDatabase.delete(table.tableName, "url = ?", arrayOf(url))
     }

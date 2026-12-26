@@ -32,4 +32,18 @@ object UrlResolver {
     }
 
     fun isWebUrl(url: String): Boolean = webUrl.matches(url)
+
+    /**
+     * Short form of an address for the toolbar and lists: only the host of an HTTPS
+     * page. Anything else stays complete so that an insecure scheme remains visible.
+     */
+    fun displayAddress(url: String): String {
+        if (!url.startsWith("https://", ignoreCase = true)) return url
+        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return url
+        return host.removePrefix("www.")
+    }
+
+    /** Letter that stands in for a site icon. */
+    fun siteLetter(url: String): String =
+        displayAddress(url).substringAfter("://").firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "•"
 }
