@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PriBrowser</string>
+    <string name="address_hint">Tìm kiếm hoặc nhập địa chỉ</string>
+    <string name="back">Quay lại</string>
+    <string name="forward">Tiến tới</string>
+    <string name="reload">Tải lại</string>
+    <string name="stop">Dừng tải</string>
+    <string name="clear">Xóa</string>
+    <string name="menu">Menu</string>
+    <string name="secure_connection">Kết nối bảo mật</string>
+    <string name="blocker_settings">Cài đặt chặn quảng cáo</string>
+    <string name="blocker_loading">Đang khởi động trình chặn quảng cáo…</string>
+    <string name="blocker_failed">Trình chặn quảng cáo không khởi động được. Trang web sẽ không được lọc.</string>
+    <string name="tab_stopped">Trang đã dừng hoạt động.</string>
+    <string name="download_unsupported">PriBrowser chưa hỗ trợ tải tệp.</string>
+</resources>
