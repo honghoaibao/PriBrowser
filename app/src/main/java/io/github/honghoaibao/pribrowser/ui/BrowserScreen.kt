@@ -1,207 +1,128 @@
 package io.github.honghoaibao.pribrowser.ui
 
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.github.honghoaibao.pribrowser.R
-import io.github.honghoaibao.pribrowser.browser.AdBlockState
 import io.github.honghoaibao.pribrowser.browser.BrowserViewModel
 import org.mozilla.geckoview.GeckoView
 
 @Composable
 fun BrowserScreen(viewModel: BrowserViewModel) {
-    val tab = viewModel.tab
-    val session = viewModel.session
+    val tab = viewModel.activeTab
+    val state = tab.state
+    val session = tab.session
+    var screen by rememberSaveable { mutableStateOf(Screen.BROWSER) }
+    val closeScreen = { screen = Screen.BROWSER }
 
-    BackHandler(enabled = tab.canGoBack, onBack = viewModel::goBack)
+    WindowEffects(isFullScreen = state.isFullScreen, isPrivate = tab.isPrivate)
 
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = { BrowserToolbar(viewModel) },
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            AndroidView(
-                factory = { GeckoView(it) },
-                update = { view ->
-                    if (view.session !== session) {
-                        view.releaseSession()
-                        view.setSession(session)
-                    }
-                },
-                onRelease = { it.releaseSession() },
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (tab.isCrashed) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier.padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(stringResource(R.string.tab_stopped))
-                        Button(onClick = viewModel::reload) { Text(stringResource(R.string.reload)) }
-                    }
-                }
-            }
-        }
-    }
-}
+    // Later handlers take priority over earlier ones.
+    BackHandler(enabled = state.canGoBack) { viewModel.goBack() }
+    BackHandler(enabled = viewModel.find != null) { viewModel.closeFind() }
+    BackHandler(enabled = state.isFullScreen) { viewModel.exitFullScreen() }
+    BackHandler(enabled = screen != Screen.BROWSER) { closeScreen() }
 
-@Composable
-private fun BrowserToolbar(viewModel: BrowserViewModel) {
-    val tab = viewModel.tab
-    val focusManager = LocalFocusManager.current
-    var text by remember { mutableStateOf("") }
-    var isEditing by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
-
-    // Follow navigation, but never overwrite what the user is typing.
-    LaunchedEffect(tab.url, isEditing) {
-        if (!isEditing) text = tab.url
-    }
-
-    Surface(tonalElevation = 3.dp) {
-        Column(modifier = Modifier.statusBarsPadding()) {
-            TextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .onFocusChanged { isEditing = it.isFocused },
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.address_hint)) },
-                leadingIcon = if (tab.isSecure && tab.url.startsWith("https://")) {
-                    {
-                        Icon(
-                            painterResource(R.drawable.ic_lock),
-                            contentDescription = stringResource(R.string.secure_connection),
-                        )
-                    }
-                } else {
-                    null
-                },
-                trailingIcon = if (isEditing && text.isNotEmpty()) {
-                    { ToolbarButton(R.drawable.ic_close, R.string.clear, true) { text = "" } }
-                } else {
-                    null
-                },
-                keyboardOptions = KeyboardOptions(
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Go,
-                ),
-                keyboardActions = KeyboardActions(
-                    onGo = {
-                        viewModel.submit(text)
-                        focusManager.clearFocus()
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.imePadding(),
+            topBar = { if (!state.isFullScreen) BrowserToolbar(viewModel) { screen = it } },
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                AndroidView(
+                    factory = { GeckoView(it) },
+                    update = { view ->
+                        if (view.session !== session) {
+                            view.releaseSession()
+                            view.setSession(session)
+                        }
                     },
-                ),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ToolbarButton(R.drawable.ic_arrow_back, R.string.back, tab.canGoBack, viewModel::goBack)
-                ToolbarButton(R.drawable.ic_arrow_forward, R.string.forward, tab.canGoForward, viewModel::goForward)
-                if (tab.isLoading) {
-                    ToolbarButton(R.drawable.ic_close, R.string.stop, true, viewModel::stop)
-                } else {
-                    ToolbarButton(R.drawable.ic_refresh, R.string.reload, tab.url.isNotEmpty(), viewModel::reload)
-                }
-                Box(modifier = Modifier.weight(1f))
-                Box {
-                    ToolbarButton(R.drawable.ic_more_vert, R.string.menu, true) { menuOpen = true }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.blocker_settings)) },
-                            enabled = viewModel.dashboardUrl != null,
-                            onClick = {
-                                menuOpen = false
-                                viewModel.openDashboard()
-                            },
-                        )
-                    }
-                }
-            }
-            BlockerStatus(viewModel.adBlockState)
-            if (tab.isLoading) {
-                LinearProgressIndicator(
-                    progress = { tab.progress / 100f },
-                    modifier = Modifier.fillMaxWidth(),
+                    onRelease = { it.releaseSession() },
+                    modifier = Modifier.fillMaxSize(),
                 )
+                if (state.isCrashed) {
+                    Placeholder(stringResource(R.string.tab_stopped)) {
+                        Button(onClick = { viewModel.reload() }) { Text(stringResource(R.string.reload)) }
+                    }
+                } else if (state.url.isEmpty() && state.title.isEmpty() && !state.isLoading) {
+                    Placeholder(
+                        stringResource(if (tab.isPrivate) R.string.private_hint else R.string.app_name),
+                    )
+                }
             }
+        }
+
+        when (screen) {
+            Screen.BROWSER -> Unit
+            Screen.TABS -> TabsScreen(viewModel, closeScreen)
+            Screen.BOOKMARKS -> BookmarksScreen(viewModel, closeScreen)
+            Screen.HISTORY -> HistoryScreen(viewModel, closeScreen)
+            Screen.SETTINGS -> SettingsScreen(viewModel, closeScreen)
+        }
+    }
+
+    RequestDialogs(viewModel)
+}
+
+@Composable
+private fun WindowEffects(isFullScreen: Boolean, isPrivate: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+
+    LaunchedEffect(isFullScreen) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (isFullScreen) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Keep private pages out of screenshots and the recent apps preview.
+    LaunchedEffect(isPrivate) {
+        if (isPrivate) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 }
 
 @Composable
-private fun BlockerStatus(state: AdBlockState) {
-    val message = when (state) {
-        AdBlockState.LOADING -> R.string.blocker_loading
-        AdBlockState.FAILED -> R.string.blocker_failed
-        AdBlockState.READY -> return
-    }
-    Text(
-        text = stringResource(message),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = if (state == AdBlockState.FAILED) {
-            MaterialTheme.colorScheme.error
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-    )
-}
-
-@Composable
-private fun ToolbarButton(
-    @DrawableRes icon: Int,
-    @StringRes description: Int,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    IconButton(onClick = onClick, enabled = enabled) {
-        Icon(painterResource(icon), contentDescription = stringResource(description))
+private fun Placeholder(message: String, action: @Composable () -> Unit = {}) {
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(message, style = MaterialTheme.typography.titleLarge)
+            action()
+        }
     }
 }

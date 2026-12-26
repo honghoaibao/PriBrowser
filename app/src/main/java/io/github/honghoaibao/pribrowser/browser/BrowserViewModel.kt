@@ -1,18 +1,34 @@
 package io.github.honghoaibao.pribrowser.browser
 
+import android.Manifest
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.honghoaibao.pribrowser.R
+import io.github.honghoaibao.pribrowser.data.BrowserDatabase
+import io.github.honghoaibao.pribrowser.data.BrowserDatabase.Table
+import io.github.honghoaibao.pribrowser.data.PageEntry
+import io.github.honghoaibao.pribrowser.data.SavedTabs
+import io.github.honghoaibao.pribrowser.data.SearchEngine
+import io.github.honghoaibao.pribrowser.data.SettingsStore
+import io.github.honghoaibao.pribrowser.downloads.Downloader
 import io.github.honghoaibao.pribrowser.engine.AdBlocker
 import io.github.honghoaibao.pribrowser.engine.BrowserEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.mozilla.geckoview.AllowOrDeny
+import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
@@ -20,95 +36,57 @@ import org.mozilla.geckoview.WebResponse
 
 enum class AdBlockState { LOADING, READY, FAILED }
 
-data class TabState(
-    val url: String = "",
-    val canGoBack: Boolean = false,
-    val canGoForward: Boolean = false,
-    val isLoading: Boolean = false,
-    val progress: Int = 0,
-    val isSecure: Boolean = false,
-    val isCrashed: Boolean = false,
-)
+data class FindState(val query: String = "", val current: Int = 0, val total: Int = 0)
 
-/** State of the single tab. All members are used from the main thread only. */
+/** Browser state: tabs, library and pending user decisions. Main thread only. */
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
-    private val runtime = BrowserEngine.runtime(application)
+    private val settings = SettingsStore(application)
+    private val runtime = BrowserEngine.runtime(application, settings.httpsOnly)
+    private val database = BrowserDatabase(application)
 
-    // The delegates must be declared before `session`, which attaches them.
-    private val navigationDelegate = object : GeckoSession.NavigationDelegate {
-        override fun onLocationChange(
-            session: GeckoSession,
-            url: String?,
-            perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
-            hasUserGesture: Boolean,
-        ) {
-            // A new session reports about:blank, which must not erase the address
-            // that is pending or waiting to be reloaded after a crash.
-            if (url == null || url == BLANK_PAGE) return
-            updateTab(session) { it.copy(url = url) }
-        }
+    // One thread keeps history writes in the order they happened.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val databaseDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-        override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) =
-            updateTab(session) { it.copy(canGoBack = canGoBack) }
+    private val promptHandler = PromptHandler(this)
+    private val permissionHandler = PermissionHandler(this)
+    private var nextTabId = 0L
 
-        override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) =
-            updateTab(session) { it.copy(canGoForward = canGoForward) }
-
-        override fun onLoadRequest(
-            session: GeckoSession,
-            request: GeckoSession.NavigationDelegate.LoadRequest,
-        ): GeckoResult<AllowOrDeny>? {
-            if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) return null
-            // Single tab: open user-initiated web links here and drop popups. The scheme
-            // check stops pages from reaching local URLs through an app-initiated load.
-            if (request.hasUserGesture && UrlResolver.isWebUrl(request.uri)) {
-                session.loadUri(request.uri)
-            }
-            return GeckoResult.fromValue(AllowOrDeny.DENY)
-        }
-    }
-
-    private val progressDelegate = object : GeckoSession.ProgressDelegate {
-        override fun onPageStart(session: GeckoSession, url: String) =
-            updateTab(session) { it.copy(isLoading = true, progress = 0, isSecure = false) }
-
-        override fun onPageStop(session: GeckoSession, success: Boolean) =
-            updateTab(session) { it.copy(isLoading = false) }
-
-        override fun onProgressChange(session: GeckoSession, progress: Int) =
-            updateTab(session) { it.copy(progress = progress) }
-
-        override fun onSecurityChange(
-            session: GeckoSession,
-            securityInfo: GeckoSession.ProgressDelegate.SecurityInformation,
-        ) = updateTab(session) { it.copy(isSecure = securityInfo.isSecure) }
-    }
-
-    private val contentDelegate = object : GeckoSession.ContentDelegate {
-        override fun onCrash(session: GeckoSession) = replaceDeadSession(session)
-
-        override fun onKill(session: GeckoSession) = replaceDeadSession(session)
-
-        override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-            // Downloads are not supported yet; close the stream so it does not leak.
-            response.body?.close()
-            Toast.makeText(getApplication<Application>(), R.string.download_unsupported, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    var session by mutableStateOf(createSession())
+    val tabs = mutableStateListOf<Tab>()
+    var activeTab by mutableStateOf(restoreTabs())
         private set
-    var tab by mutableStateOf(TabState())
-        private set
+
     var adBlockState by mutableStateOf(AdBlockState.LOADING)
         private set
     var dashboardUrl by mutableStateOf<String?>(null)
         private set
 
-    /** Navigation requested while the blocker was still starting. */
-    private var pendingUrl: String? = null
+    var searchEngine by mutableStateOf(settings.searchEngine)
+        private set
+    var httpsOnly by mutableStateOf(settings.httpsOnly)
+        private set
+
+    var bookmarks by mutableStateOf(emptyList<PageEntry>())
+        private set
+    var history by mutableStateOf(emptyList<PageEntry>())
+        private set
+
+    var prompt by mutableStateOf<ActivePrompt?>(null)
+        private set
+    var siteRequest by mutableStateOf<SiteRequest?>(null)
+        private set
+    var androidRequest by mutableStateOf<AndroidPermissionRequest?>(null)
+        private set
+    var pendingDownload by mutableStateOf<PendingDownload?>(null)
+        private set
+    var linkMenu by mutableStateOf<String?>(null)
+        private set
+    var find by mutableStateOf<FindState?>(null)
+        private set
 
     init {
+        show(activeTab)
+        refreshBookmarks()
         AdBlocker.install(
             runtime,
             onReady = { url ->
@@ -124,70 +102,424 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // Navigation
+
     fun submit(input: String) {
-        UrlResolver.resolve(input)?.let(::load)
+        UrlResolver.resolve(input, searchEngine.queryUrl)?.let { load(activeTab, it) }
     }
 
-    fun openDashboard() {
-        dashboardUrl?.let(::load)
-    }
+    fun openInActiveTab(url: String) = load(activeTab, url)
 
-    fun goBack() = session.goBack()
+    fun goBack() = activeTab.session.goBack()
 
-    fun goForward() = session.goForward()
+    fun goForward() = activeTab.session.goForward()
 
-    fun stop() = session.stop()
+    fun stop() = activeTab.session.stop()
 
     fun reload() {
-        if (tab.isCrashed) load(tab.url) else session.reload()
+        val tab = activeTab
+        if (tab.state.isCrashed) load(tab, tab.state.url) else tab.session.reload()
     }
 
-    /** Holds the first navigation until the blocker is active, so no page loads unfiltered. */
-    private fun load(url: String) {
-        tab = tab.copy(url = url, isCrashed = false)
-        if (adBlockState == AdBlockState.LOADING) {
-            pendingUrl = url
-        } else if (url.isNotEmpty()) {
-            session.loadUri(url)
+    fun exitFullScreen() = activeTab.session.exitFullScreen()
+
+    fun toggleDesktopMode() {
+        val tab = activeTab
+        val desktop = !tab.state.isDesktopMode
+        tab.session.settings.userAgentMode = if (desktop) {
+            GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+        } else {
+            GeckoSessionSettings.USER_AGENT_MODE_MOBILE
         }
+        tab.session.settings.viewportMode = if (desktop) {
+            GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+        } else {
+            GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        }
+        tab.state = tab.state.copy(isDesktopMode = desktop)
+        tab.session.reload()
+    }
+
+    /** Holds navigation until the blocker is active, so no page loads unfiltered. */
+    private fun load(tab: Tab, url: String) {
+        if (url.isEmpty()) return
+        tab.state = tab.state.copy(url = url, isCrashed = false)
+        if (adBlockState == AdBlockState.LOADING || !tab.session.isOpen) {
+            tab.pendingUrl = url
+        } else {
+            tab.session.loadUri(url)
+        }
+        saveTabs()
     }
 
     private fun onBlockerResolved(state: AdBlockState) {
         adBlockState = state
-        pendingUrl?.let { session.loadUri(it) }
-        pendingUrl = null
+        loadPending(activeTab)
     }
 
-    private fun createSession(): GeckoSession {
-        val settings = GeckoSessionSettings.Builder()
-            .useTrackingProtection(true)
-            .build()
-        return GeckoSession(settings).also {
-            it.navigationDelegate = navigationDelegate
-            it.progressDelegate = progressDelegate
-            it.contentDelegate = contentDelegate
-            it.open(runtime)
+    private fun loadPending(tab: Tab) {
+        if (adBlockState == AdBlockState.LOADING) return
+        tab.pendingUrl?.let { tab.session.loadUri(it) }
+        tab.pendingUrl = null
+    }
+
+    // Tabs
+
+    fun newTab(isPrivate: Boolean = false, url: String? = null) {
+        val tab = createTab(isPrivate)
+        tabs.add(tab)
+        select(tab)
+        if (url != null) load(tab, url)
+    }
+
+    fun openDashboard() {
+        dashboardUrl?.let { newTab(url = it) }
+    }
+
+    fun select(tab: Tab) {
+        if (tab !== activeTab) {
+            dismissRequests()
+            closeFind()
+            activeTab.session.exitFullScreen()
+            if (activeTab.session.isOpen) activeTab.session.setActive(false)
+            activeTab = tab
         }
+        show(tab)
+        saveTabs()
+    }
+
+    fun closeTab(tab: Tab) {
+        val index = tabs.indexOf(tab)
+        if (index < 0) return
+        if (tab === activeTab) {
+            val next = tabs.getOrNull(index + 1) ?: tabs.getOrNull(index - 1)
+            if (next != null) select(next) else newTab()
+        }
+        tabs.remove(tab)
+        tab.session.close()
+        saveTabs()
+    }
+
+    /** Creates the tab for a link or window a page opens. The engine opens its session. */
+    fun openChildTab(parent: Tab): GeckoSession {
+        val tab = createTab(parent.isPrivate)
+        tabs.add(tabs.indexOf(parent) + 1, tab)
+        dismissRequests()
+        closeFind()
+        if (activeTab.session.isOpen) activeTab.session.setActive(false)
+        activeTab = tab
+        return tab.session
+    }
+
+    /** Child sessions are opened by the engine, so they are activated once they load. */
+    fun onPageStarted(tab: Tab, session: GeckoSession) {
+        if (tab === activeTab && session === tab.session) session.setActive(true)
     }
 
     /** A crashed or killed session cannot be reused. The user decides when to reload. */
-    private fun replaceDeadSession(dead: GeckoSession) {
-        if (dead !== session) return
-        val url = tab.url
-        session = createSession()
-        tab = TabState(url = url, isCrashed = true)
+    fun replaceDeadSession(tab: Tab, dead: GeckoSession) {
+        if (dead !== tab.session || tab !in tabs) return
+        if (tab === activeTab) dismissRequests()
+        val url = tab.state.url
+        tab.session = createSession(tab)
+        tab.state = TabState(url = url, title = tab.state.title, isCrashed = url.isNotEmpty())
+        if (tab === activeTab) show(tab)
     }
 
-    private inline fun updateTab(source: GeckoSession, change: (TabState) -> TabState) {
-        if (source === session) tab = change(tab)
+    private fun show(tab: Tab) {
+        if (!tab.session.isOpen) tab.session.open(runtime)
+        tab.session.setActive(true)
+        loadPending(tab)
+    }
+
+    private fun createTab(isPrivate: Boolean): Tab {
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(isPrivate)
+            .useTrackingProtection(true)
+            .build()
+        val tab = Tab(nextTabId++, isPrivate, GeckoSession(settings))
+        attach(tab, tab.session)
+        return tab
+    }
+
+    private fun createSession(tab: Tab): GeckoSession {
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(tab.isPrivate)
+            .useTrackingProtection(true)
+            .build()
+        return GeckoSession(settings).also { attach(tab, it) }
+    }
+
+    private fun attach(tab: Tab, session: GeckoSession) {
+        val delegates = SessionDelegates(tab, this)
+        session.navigationDelegate = delegates
+        session.progressDelegate = delegates
+        session.contentDelegate = delegates
+        session.promptDelegate = promptHandler
+        session.permissionDelegate = permissionHandler
+    }
+
+    private fun restoreTabs(): Tab {
+        val saved = settings.savedTabs
+        saved.urls.forEach { url ->
+            tabs.add(
+                createTab(isPrivate = false).also {
+                    it.state = TabState(url = url)
+                    it.pendingUrl = url.ifEmpty { null }
+                },
+            )
+        }
+        if (tabs.isEmpty()) tabs.add(createTab(isPrivate = false))
+        return tabs.getOrElse(saved.activeIndex) { tabs.first() }
+    }
+
+    private fun saveTabs() {
+        val normal = tabs.filterNot { it.isPrivate }
+        settings.savedTabs = SavedTabs(
+            urls = normal.map { it.state.url.takeIf(UrlResolver::isWebUrl).orEmpty() },
+            activeIndex = normal.indexOf(activeTab).coerceAtLeast(0),
+        )
+    }
+
+    // History and bookmarks
+
+    fun onVisited(tab: Tab, url: String) {
+        saveTabs()
+        if (tab.isPrivate || !UrlResolver.isWebUrl(url)) return
+        writeDatabase { put(Table.HISTORY, PageEntry(url, url)) }
+    }
+
+    fun onTitle(tab: Tab, title: String) {
+        val url = tab.state.url
+        if (tab.isPrivate || title.isEmpty() || !UrlResolver.isWebUrl(url)) return
+        writeDatabase { updateTitle(url, title) }
+    }
+
+    fun isBookmarked(url: String) = bookmarks.any { it.url == url }
+
+    fun toggleBookmark() {
+        val state = activeTab.state
+        if (!UrlResolver.isWebUrl(state.url)) return
+        if (isBookmarked(state.url)) {
+            removeBookmark(state.url)
+        } else {
+            writeDatabase { put(Table.BOOKMARKS, PageEntry(state.url, state.title.ifEmpty { state.url })) }
+            refreshBookmarks()
+        }
+    }
+
+    fun removeBookmark(url: String) {
+        writeDatabase { remove(Table.BOOKMARKS, url) }
+        refreshBookmarks()
+    }
+
+    fun refreshBookmarks() {
+        viewModelScope.launch {
+            bookmarks = withContext(databaseDispatcher) { database.list(Table.BOOKMARKS, limit = 5000) }
+        }
+    }
+
+    fun refreshHistory() {
+        viewModelScope.launch {
+            history = withContext(databaseDispatcher) { database.list(Table.HISTORY) }
+        }
+    }
+
+    fun removeHistory(url: String) {
+        writeDatabase { remove(Table.HISTORY, url) }
+        refreshHistory()
+    }
+
+    fun clearBrowsingData() {
+        writeDatabase { clear(Table.HISTORY) }
+        BrowserEngine.clearSiteData()
+        refreshHistory()
+        toast(R.string.data_cleared)
+    }
+
+    private fun writeDatabase(block: BrowserDatabase.() -> Unit) {
+        viewModelScope.launch(databaseDispatcher) { database.block() }
+    }
+
+    // Settings
+
+    fun chooseSearchEngine(engine: SearchEngine) {
+        settings.searchEngine = engine
+        searchEngine = engine
+    }
+
+    fun chooseHttpsOnly(enabled: Boolean) {
+        settings.httpsOnly = enabled
+        httpsOnly = enabled
+        BrowserEngine.setHttpsOnly(enabled)
+    }
+
+    // Find in page
+
+    fun openFind() {
+        find = FindState()
+    }
+
+    fun findInPage(query: String, backwards: Boolean = false) {
+        find = find?.copy(query = query) ?: return
+        val finder = activeTab.session.finder
+        if (query.isEmpty()) {
+            finder.clear()
+            find = FindState()
+            return
+        }
+        val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else 0
+        finder.find(query, flags).accept { result ->
+            if (result != null && find?.query == query) {
+                find = FindState(query, result.current, result.total)
+            }
+        }
+    }
+
+    fun closeFind() {
+        if (find == null) return
+        activeTab.session.finder.clear()
+        find = null
+    }
+
+    // Requests from the page
+
+    fun showPrompt(
+        session: GeckoSession,
+        request: GeckoSession.PromptDelegate.BasePrompt,
+    ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+        // Background tabs and stacked dialogs are dismissed, not queued.
+        if (session !== activeTab.session || prompt != null) return GeckoResult.fromValue(request.dismiss())
+        val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+        request.delegate = object : GeckoSession.PromptDelegate.PromptInstanceDelegate {
+            override fun onPromptDismiss(prompt: GeckoSession.PromptDelegate.BasePrompt) {
+                if (this@BrowserViewModel.prompt?.prompt === prompt) this@BrowserViewModel.prompt = null
+            }
+        }
+        prompt = ActivePrompt(request, result)
+        return result
+    }
+
+    /**
+     * [response] is built only if the dialog is still open: the engine throws when a
+     * prompt is confirmed or dismissed twice, for example by a double tap.
+     */
+    fun answerPrompt(active: ActivePrompt, response: () -> GeckoSession.PromptDelegate.PromptResponse) {
+        if (prompt !== active) return
+        prompt = null
+        active.respond(response())
+    }
+
+    fun requestSitePermission(session: GeckoSession, request: SiteRequest) {
+        if (session !== activeTab.session || siteRequest != null) request.deny() else siteRequest = request
+    }
+
+    fun answerSiteRequest(request: SiteRequest, allowed: Boolean) {
+        if (siteRequest !== request) return
+        siteRequest = null
+        if (allowed) request.allow() else request.deny()
+    }
+
+    fun requestAndroidPermissions(permissions: List<String>, onResult: (Boolean) -> Unit) {
+        if (androidRequest != null || permissions.isEmpty()) {
+            onResult(false)
+        } else {
+            androidRequest = AndroidPermissionRequest(permissions, onResult)
+        }
+    }
+
+    fun answerAndroidRequest(granted: Boolean) {
+        val request = androidRequest ?: return
+        androidRequest = null
+        request.onResult(granted)
+    }
+
+    fun offerDownload(response: WebResponse) {
+        if (pendingDownload != null) {
+            response.body?.close()
+        } else {
+            pendingDownload = PendingDownload(Downloader.fileName(response), response)
+        }
+    }
+
+    fun confirmDownload() {
+        val download = pendingDownload ?: return
+        pendingDownload = null
+        val app = getApplication<Application>()
+        val storage = Manifest.permission.WRITE_EXTERNAL_STORAGE
+        val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            app.checkSelfPermission(storage) != PackageManager.PERMISSION_GRANTED
+        val save = {
+            toast(R.string.download_started)
+            Downloader.save(app, download.response) { saved ->
+                toast(if (saved) R.string.download_saved else R.string.download_failed)
+            }
+        }
+        if (needsPermission) {
+            requestAndroidPermissions(listOf(storage)) { granted ->
+                if (granted) save() else download.response.body?.close()
+            }
+        } else {
+            save()
+        }
+    }
+
+    fun cancelDownload() {
+        pendingDownload?.response?.body?.close()
+        pendingDownload = null
+    }
+
+    fun showLinkMenu(url: String) {
+        linkMenu = url
+    }
+
+    fun closeLinkMenu() {
+        linkMenu = null
+    }
+
+    fun openExternally(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            getApplication<Application>().startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast(R.string.no_app_for_link)
+        }
+    }
+
+    /** Static markup only: nothing from the failing address is inserted into it. */
+    fun errorPage(): String {
+        val message = getApplication<Application>().getString(R.string.page_load_error)
+        val html = "<!doctype html><meta charset=utf-8>" +
+            "<meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'>" +
+            "<body style='font-family:sans-serif;padding:32px'><h3>$message</h3>"
+        return "data:text/html;charset=utf-8," + Uri.encode(html)
+    }
+
+    private fun dismissRequests() {
+        prompt?.let {
+            prompt = null
+            it.respond(it.prompt.dismiss())
+        }
+        siteRequest?.let {
+            siteRequest = null
+            it.deny()
+        }
+        cancelDownload()
+        linkMenu = null
+    }
+
+    private fun toast(@StringRes message: Int) {
+        Toast.makeText(getApplication<Application>(), message, Toast.LENGTH_SHORT).show()
     }
 
     override fun onCleared() {
-        session.close()
+        dismissRequests()
+        tabs.forEach { it.session.close() }
     }
 
     private companion object {
-        const val BLANK_PAGE = "about:blank"
         const val BLOCKER_TIMEOUT_MS = 20_000L
     }
 }

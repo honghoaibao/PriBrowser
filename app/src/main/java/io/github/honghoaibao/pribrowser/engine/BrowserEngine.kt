@@ -5,6 +5,7 @@ import androidx.annotation.MainThread
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.StorageController
 
 /**
  * Owns the single [GeckoRuntime] of the app process and its privacy defaults.
@@ -16,10 +17,29 @@ object BrowserEngine {
     private var runtime: GeckoRuntime? = null
 
     @MainThread
-    fun runtime(context: Context): GeckoRuntime =
-        runtime ?: GeckoRuntime.create(context.applicationContext, settings()).also { runtime = it }
+    fun runtime(context: Context, httpsOnly: Boolean): GeckoRuntime =
+        runtime ?: GeckoRuntime.create(context.applicationContext, settings(httpsOnly)).also { runtime = it }
 
-    private fun settings(): GeckoRuntimeSettings {
+    @MainThread
+    fun setHttpsOnly(enabled: Boolean) {
+        runtime?.settings?.setAllowInsecureConnections(connectionLevel(enabled))
+    }
+
+    /** Removes cookies, caches, site storage and HTTP logins. Extension data is kept. */
+    @MainThread
+    fun clearSiteData() {
+        val flags = StorageController.ClearFlags.COOKIES or
+            StorageController.ClearFlags.NETWORK_CACHE or
+            StorageController.ClearFlags.IMAGE_CACHE or
+            StorageController.ClearFlags.DOM_STORAGES or
+            StorageController.ClearFlags.AUTH_SESSIONS
+        runtime?.storageController?.clearData(flags)
+    }
+
+    private fun connectionLevel(httpsOnly: Boolean) =
+        if (httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
+
+    private fun settings(httpsOnly: Boolean): GeckoRuntimeSettings {
         val contentBlocking = ContentBlocking.Settings.Builder()
             .antiTracking(ContentBlocking.AntiTracking.STRICT)
             .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
@@ -29,7 +49,7 @@ object BrowserEngine {
 
         return GeckoRuntimeSettings.Builder()
             .contentBlocking(contentBlocking)
-            .allowInsecureConnections(GeckoRuntimeSettings.HTTPS_ONLY)
+            .allowInsecureConnections(connectionLevel(httpsOnly))
             .globalPrivacyControlEnabled(true)
             .aboutConfigEnabled(false)
             .remoteDebuggingEnabled(false)
