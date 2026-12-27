@@ -1,11 +1,15 @@
 package io.github.honghoaibao.pribrowser.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -16,14 +20,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,6 +48,8 @@ import io.github.honghoaibao.pribrowser.browser.UrlResolver
 /** What the user is typing into the address bar. */
 data class AddressInput(val isEditing: Boolean = false, val value: TextFieldValue = TextFieldValue())
 
+private enum class AddressAction { CLEAR, STOP, RELOAD, NONE }
+
 @Composable
 fun TopBar(
     viewModel: BrowserViewModel,
@@ -49,7 +58,7 @@ fun TopBar(
     onInput: (AddressInput) -> Unit,
     onSubmit: (String) -> Unit,
 ) {
-    Surface(tonalElevation = 2.dp) {
+    Surface {
         Column(modifier = Modifier.statusBarsPadding()) {
             val find = viewModel.find
             if (find != null) {
@@ -82,13 +91,19 @@ private fun AddressBar(
     val url = if (state.isHome) "" else state.url
     val shown = if (input.isEditing) input.value else TextFieldValue(UrlResolver.displayAddress(url))
     val isSecure = state.isSecure && url.startsWith("https://")
+    val border by animateColorAsState(
+        if (input.isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        label = "addressBorder",
+    )
 
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(if (input.isEditing) 2.dp else 1.dp, border),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Row(modifier = Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.height(50.dp), verticalAlignment = Alignment.CenterVertically) {
             val (icon, description) = when {
                 tab.isPrivate -> R.drawable.ic_private to R.string.private_hint
                 !input.isEditing && isSecure -> R.drawable.ic_lock to R.string.secure_connection
@@ -97,7 +112,8 @@ private fun AddressBar(
             Icon(
                 painterResource(icon),
                 contentDescription = description?.let { stringResource(it) },
-                modifier = Modifier.padding(start = 16.dp, end = 10.dp),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(20.dp),
             )
             BasicTextField(
                 value = shown,
@@ -132,14 +148,22 @@ private fun AddressBar(
                     }
                 },
             )
-            when {
-                input.isEditing -> ToolbarButton(R.drawable.ic_close, R.string.clear, input.value.text.isNotEmpty()) {
-                    onInput(AddressInput(isEditing = true))
+            val action = when {
+                input.isEditing -> AddressAction.CLEAR
+                state.isLoading && !state.isHome -> AddressAction.STOP
+                url.isNotEmpty() -> AddressAction.RELOAD
+                else -> AddressAction.NONE
+            }
+            Crossfade(action, label = "addressAction") {
+                when (it) {
+                    AddressAction.CLEAR ->
+                        ToolbarButton(R.drawable.ic_close, R.string.clear, input.value.text.isNotEmpty()) {
+                            onInput(AddressInput(isEditing = true))
+                        }
+                    AddressAction.STOP -> ToolbarButton(R.drawable.ic_close, R.string.stop) { viewModel.stop() }
+                    AddressAction.RELOAD -> ToolbarButton(R.drawable.ic_refresh, R.string.reload) { viewModel.reload() }
+                    AddressAction.NONE -> Box(Modifier.size(12.dp))
                 }
-                state.isLoading && !state.isHome -> ToolbarButton(R.drawable.ic_close, R.string.stop) {
-                    viewModel.stop()
-                }
-                url.isNotEmpty() -> ToolbarButton(R.drawable.ic_refresh, R.string.reload) { viewModel.reload() }
             }
         }
     }
@@ -150,12 +174,20 @@ private fun FindBar(viewModel: BrowserViewModel, find: FindState) {
     // Open the keyboard right away, as other browsers do.
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         TextField(
             value = find.query,
             onValueChange = { viewModel.findInPage(it) },
-            modifier = Modifier.weight(1f).padding(start = 8.dp).focusRequester(focusRequester),
+            modifier = Modifier.weight(1f).padding(start = 12.dp).focusRequester(focusRequester),
             singleLine = true,
+            shape = CircleShape,
+            colors = TextFieldDefaults.colors(
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
             placeholder = { Text(stringResource(R.string.find_in_page)) },
             suffix = { Text("${find.current}/${find.total}") },
         )

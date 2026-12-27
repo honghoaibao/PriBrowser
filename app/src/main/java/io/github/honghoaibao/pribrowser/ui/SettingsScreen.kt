@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,10 +18,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,7 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.honghoaibao.pribrowser.R
 import io.github.honghoaibao.pribrowser.browser.AdBlockState
@@ -48,33 +53,49 @@ fun SettingsScreen(viewModel: BrowserViewModel, onClose: () -> Unit) {
     var confirmingClear by remember { mutableStateOf(false) }
 
     OverlayScreen(R.string.settings, onClose) {
-        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Group(R.string.group_blocking)
-            AdBlockRow(viewModel)
+            SettingsCard { AdBlockRow(viewModel) }
 
             Group(R.string.group_search)
-            ActionRow(R.string.search_engine, viewModel.searchEngine.label) { choosingEngine = true }
+            SettingsCard {
+                ActionRow(R.drawable.ic_search, R.string.search_engine, viewModel.searchEngine.label) {
+                    choosingEngine = true
+                }
+            }
 
             Group(R.string.group_privacy)
-            SwitchRow(
-                title = R.string.https_only,
-                summary = R.string.https_only_summary,
-                checked = viewModel.httpsOnly,
-                onChange = viewModel::chooseHttpsOnly,
-            )
-            ActionRow(R.string.clear_data, stringResource(R.string.clear_data_summary)) { confirmingClear = true }
+            SettingsCard {
+                SwitchRow(
+                    icon = R.drawable.ic_lock,
+                    title = R.string.https_only,
+                    summary = R.string.https_only_summary,
+                    checked = viewModel.httpsOnly,
+                    onChange = viewModel::chooseHttpsOnly,
+                )
+                ActionRow(R.drawable.ic_trash, R.string.clear_data, stringResource(R.string.clear_data_summary)) {
+                    confirmingClear = true
+                }
+            }
 
             Group(R.string.group_general)
-            ActionRow(R.string.set_default) { roleRequest.launch(defaultBrowserIntent(context)) }
+            SettingsCard {
+                ActionRow(R.drawable.ic_home, R.string.set_default) {
+                    roleRequest.launch(defaultBrowserIntent(context))
+                }
+            }
 
             Group(R.string.group_advanced)
-            ActionRow(
-                R.string.blocker_settings,
-                stringResource(R.string.blocker_settings_summary),
-                enabled = viewModel.adBlockEnabled && viewModel.dashboardUrl != null,
-            ) {
-                viewModel.openDashboard()
-                onClose()
+            SettingsCard {
+                ActionRow(
+                    R.drawable.ic_settings,
+                    R.string.blocker_settings,
+                    stringResource(R.string.blocker_settings_summary),
+                    enabled = viewModel.adBlockEnabled && viewModel.dashboardUrl != null,
+                ) {
+                    viewModel.openDashboard()
+                    onClose()
+                }
             }
         }
     }
@@ -130,6 +151,7 @@ fun SettingsScreen(viewModel: BrowserViewModel, onClose: () -> Unit) {
 @Composable
 fun AdBlockRow(viewModel: BrowserViewModel) {
     SwitchRow(
+        icon = R.drawable.ic_shield,
         title = R.string.ad_block,
         summary = R.string.ad_block_summary,
         checked = viewModel.adBlockEnabled,
@@ -139,17 +161,26 @@ fun AdBlockRow(viewModel: BrowserViewModel) {
 }
 
 @Composable
+fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(content = content)
+    }
+}
+
+@Composable
 private fun Group(title: Int) {
     Text(
         stringResource(title),
         style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp),
+        modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp),
     )
 }
 
 @Composable
 private fun SwitchRow(
+    icon: Int,
     title: Int,
     summary: Int,
     checked: Boolean,
@@ -158,8 +189,9 @@ private fun SwitchRow(
 ) {
     ListItem(
         modifier = Modifier.toggleable(value = checked, enabled = enabled, onValueChange = onChange),
-        // Transparent, so the row also matches the menu sheet it appears in.
+        // Transparent, so the card behind provides the background.
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        leadingContent = { RowIcon(icon) },
         headlineContent = { Text(stringResource(title)) },
         supportingContent = { Text(stringResource(summary)) },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
@@ -167,7 +199,13 @@ private fun SwitchRow(
 }
 
 @Composable
-private fun ActionRow(title: Int, summary: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ActionRow(
+    icon: Int,
+    title: Int,
+    summary: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val color = if (enabled) {
         MaterialTheme.colorScheme.onSurface
     } else {
@@ -175,9 +213,17 @@ private fun ActionRow(title: Int, summary: String? = null, enabled: Boolean = tr
     }
     ListItem(
         modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        leadingContent = { RowIcon(icon) },
         headlineContent = { Text(stringResource(title), color = color) },
         supportingContent = summary?.let { { Text(it) } },
+        trailingContent = { Icon(painterResource(R.drawable.ic_chevron), contentDescription = null) },
     )
+}
+
+@Composable
+private fun RowIcon(icon: Int) {
+    Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
 }
 
 private fun defaultBrowserIntent(context: Context): Intent {
