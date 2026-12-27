@@ -52,26 +52,26 @@ class SessionDelegates(
     override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> =
         GeckoResult.fromValue(host.openChildTab(tab))
 
-    override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
-        // Keep the engine's own pages for certificate and HTTPS-only errors.
-        val isConnectionError = error.category == WebRequestError.ERROR_CATEGORY_NETWORK ||
-            error.category == WebRequestError.ERROR_CATEGORY_URI
-        if (!isConnectionError) return null
+    // Returning null would halt the load and leave the user without an explanation,
+    // so every failure gets a page.
+    override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String> {
         // Show the address that failed, not the page the user came from.
         if (uri != null) update(session) { it.copy(url = uri, isSecure = false) }
-        return GeckoResult.fromValue(host.errorPage())
+        return GeckoResult.fromValue(host.errorPage(error))
     }
 
     override fun onPageStart(session: GeckoSession, url: String) {
-        update(session) { it.copy(isLoading = true, progress = 0, isSecure = false) }
+        if (session === tab.session) tab.progress = 0
+        update(session) { it.copy(isLoading = true, isSecure = false) }
         host.onPageStarted(tab, session)
     }
 
     override fun onPageStop(session: GeckoSession, success: Boolean) =
         update(session) { it.copy(isLoading = false) }
 
-    override fun onProgressChange(session: GeckoSession, progress: Int) =
-        update(session) { it.copy(progress = progress) }
+    override fun onProgressChange(session: GeckoSession, progress: Int) {
+        if (session === tab.session) tab.progress = progress
+    }
 
     override fun onSecurityChange(
         session: GeckoSession,

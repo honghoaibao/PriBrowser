@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
 enum class AdBlockState { LOADING, READY, FAILED }
@@ -60,6 +62,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         private set
     var dashboardUrl by mutableStateOf<String?>(null)
         private set
+    var adBlockEnabled by mutableStateOf(settings.adBlockEnabled)
+        private set
 
     var searchEngine by mutableStateOf(settings.searchEngine)
         private set
@@ -70,6 +74,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         private set
     var history by mutableStateOf(emptyList<PageEntry>())
         private set
+    private val bookmarkedUrls by derivedStateOf { bookmarks.mapTo(HashSet()) { it.url } }
 
     var prompt by mutableStateOf<ActivePrompt?>(null)
         private set
@@ -89,6 +94,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         refreshBookmarks()
         AdBlocker.install(
             runtime,
+            enabled = adBlockEnabled,
             onReady = { url ->
                 dashboardUrl = url
                 onBlockerResolved(AdBlockState.READY)
@@ -110,9 +116,40 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun openInActiveTab(url: String) = load(activeTab, url)
 
-    fun goBack() = activeTab.session.goBack()
+    /** True when Back has something to do inside the browser. */
+    val canGoBack: Boolean
+        get() = activeTab.state.isHome || activeTab.state.canGoBack || parentOf(activeTab) != null
+
+    fun goBack() {
+        val tab = activeTab
+        val parent = parentOf(tab)
+        when {
+            tab.state.isHome -> tab.state = tab.state.copy(isHome = false)
+            tab.state.canGoBack -> tab.session.goBack()
+            // Back from a tab that a link opened returns to the page it came from.
+            parent != null -> {
+                select(parent)
+                closeTab(tab)
+            }
+        }
+    }
 
     fun goForward() = activeTab.session.goForward()
+
+    fun goHome() {
+        val tab = activeTab
+        if (tab.state.url.isEmpty()) return
+        closeFind()
+        tab.state = tab.state.copy(isHome = true)
+    }
+
+    private fun parentOf(tab: Tab) = tabs.firstOrNull { it.id == tab.parentId }
+
+    suspend fun suggest(text: String): List<PageEntry> {
+        val query = text.trim()
+        if (query.isEmpty()) return emptyList()
+        return withContext(databaseDispatcher) { database.search(query, limit = 6) }
+    }
 
     fun stop() = activeTab.session.stop()
 
@@ -143,7 +180,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     /** Holds navigation until the blocker is active, so no page loads unfiltered. */
     private fun load(tab: Tab, url: String) {
         if (url.isEmpty()) return
-        tab.state = tab.state.copy(url = url, isCrashed = false)
+        tab.state = tab.state.copy(url = url, isCrashed = false, isHome = false)
         if (adBlockState == AdBlockState.LOADING || !tab.session.isOpen) {
             tab.pendingUrl = url
         } else {
@@ -200,9 +237,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         saveTabs()
     }
 
+    fun closeTabs(isPrivate: Boolean) {
+        val closing = tabs.filter { it.isPrivate == isPrivate }.toSet()
+        if (activeTab in closing) {
+            val next = tabs.lastOrNull { it !in closing }
+            if (next != null) select(next) else newTab()
+        }
+        tabs.removeAll(closing)
+        closing.forEach { it.session.close() }
+        saveTabs()
+    }
+
     /** Creates the tab for a link or window a page opens. The engine opens its session. */
     fun openChildTab(parent: Tab): GeckoSession {
-        val tab = createTab(parent.isPrivate)
+        val tab = createTab(parent.isPrivate, parent.id)
         tabs.add(tabs.indexOf(parent) + 1, tab)
         dismissRequests()
         closeFind()
@@ -232,12 +280,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         loadPending(tab)
     }
 
-    private fun createTab(isPrivate: Boolean): Tab {
+    private fun createTab(isPrivate: Boolean, parentId: Long? = null): Tab {
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(isPrivate)
             .useTrackingProtection(true)
             .build()
-        val tab = Tab(nextTabId++, isPrivate, GeckoSession(settings))
+        val tab = Tab(nextTabId++, isPrivate, GeckoSession(settings), parentId)
         attach(tab, tab.session)
         return tab
     }
@@ -295,7 +343,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         writeDatabase { updateTitle(url, title) }
     }
 
-    fun isBookmarked(url: String) = bookmarks.any { it.url == url }
+    fun isBookmarked(url: String) = url in bookmarkedUrls
 
     fun toggleBookmark() {
         val state = activeTab.state
@@ -342,6 +390,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // Settings
+
+    fun chooseAdBlock(enabled: Boolean) {
+        if (adBlockState != AdBlockState.READY) return
+        adBlockEnabled = enabled
+        AdBlocker.setEnabled(
+            runtime,
+            enabled,
+            onDone = {
+                settings.adBlockEnabled = enabled
+                dashboardUrl = AdBlocker.dashboardUrl
+                if (UrlResolver.isWebUrl(activeTab.state.url)) activeTab.session.reload()
+            },
+            onError = {
+                adBlockEnabled = !enabled
+                toast(R.string.adblock_change_failed)
+            },
+        )
+    }
 
     fun chooseSearchEngine(engine: SearchEngine) {
         settings.searchEngine = engine
@@ -489,11 +555,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Static markup only: nothing from the failing address is inserted into it. */
-    fun errorPage(): String {
-        val message = getApplication<Application>().getString(R.string.page_load_error)
+    fun errorPage(error: WebRequestError): String {
+        val app = getApplication<Application>()
+        val isHttpsOnly = error.code == WebRequestError.ERROR_HTTPS_ONLY
+        val isUnsafe = error.category == WebRequestError.ERROR_CATEGORY_SECURITY ||
+            error.category == WebRequestError.ERROR_CATEGORY_SAFEBROWSING
+        val message = app.getString(
+            when {
+                isHttpsOnly -> R.string.error_https_only
+                isUnsafe -> R.string.error_unsafe
+                else -> R.string.page_load_error
+            },
+        )
+        // Only HTTPS-only can be bypassed, once, by an explicit tap. Certificate errors cannot.
+        val action = if (isHttpsOnly) {
+            "<button onclick='document.reloadWithHttpsOnlyException()' style='padding:12px 20px'>" +
+                app.getString(R.string.error_continue_http) + "</button>"
+        } else {
+            ""
+        }
         val html = "<!doctype html><meta charset=utf-8>" +
             "<meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'>" +
-            "<body style='font-family:sans-serif;padding:32px'><h3>$message</h3>"
+            "<body style='font-family:sans-serif;padding:32px'><h3>$message</h3>$action"
         return "data:text/html;charset=utf-8," + Uri.encode(html)
     }
 

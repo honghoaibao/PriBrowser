@@ -1,6 +1,7 @@
 package io.github.honghoaibao.pribrowser
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +24,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null) openFromIntent(intent)
+    }
+
+    // Dark mode changes are handled without recreating the activity, so the system
+    // bar icon colors have to be refreshed here.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {

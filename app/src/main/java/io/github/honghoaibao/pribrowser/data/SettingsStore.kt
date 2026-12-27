@@ -21,6 +21,10 @@ class SettingsStore(context: Context) {
             ?: SearchEngine.DUCKDUCKGO
         set(value) = preferences.edit().putString(KEY_ENGINE, value.name).apply()
 
+    var adBlockEnabled: Boolean
+        get() = preferences.getBoolean(KEY_AD_BLOCK, true)
+        set(value) = preferences.edit().putBoolean(KEY_AD_BLOCK, value).apply()
+
     var httpsOnly: Boolean
         get() = preferences.getBoolean(KEY_HTTPS_ONLY, true)
         set(value) = preferences.edit().putBoolean(KEY_HTTPS_ONLY, value).apply()
@@ -39,6 +43,7 @@ class SettingsStore(context: Context) {
             .apply()
 
     private companion object {
+        const val KEY_AD_BLOCK = "ad_block"
         const val KEY_ENGINE = "search_engine"
         const val KEY_HTTPS_ONLY = "https_only"
         const val KEY_TABS = "tabs"
