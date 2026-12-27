@@ -10,6 +10,7 @@ Trình duyệt Android ưu tiên tốc độ, riêng tư và bảo mật.
 
 - Thanh nút ở dưới, trang chủ có lối tắt, gợi ý địa chỉ từ lịch sử và dấu trang trên máy
 - Công tắc bật/tắt chặn quảng cáo
+- Giao diện sáng/tối theo hệ thống, chuyển cảnh mượt, ảnh xem trước thẻ (trừ thẻ ẩn danh)
 - Nhiều thẻ, thẻ ẩn danh (chặn chụp màn hình), khôi phục thẻ khi mở lại
 - Dấu trang, lịch sử, tìm trong trang, chế độ trang cho máy tính, chia sẻ
 - Tải tệp (có hỏi trước), tải file lên, hộp thoại và menu chọn của trang web
@@ -58,7 +59,7 @@ Thêm vào **Settings → Secrets and variables → Actions**:
 | `PRIBROWSER_KEY_PASSWORD` | mật khẩu khóa (thường trùng mật khẩu kho) |
 
 Giữ file `.jks` và mật khẩu ở nơi an toàn, **không commit vào repo**. Mất khóa thì người
-dùng không cập nhật đè được nữa. Để phát hành, tạo tag `v0.3.0` và đẩy lên.
+dùng không cập nhật đè được nữa. Để phát hành, tạo tag `v0.4.0` và đẩy lên.
 
 ## Build trên máy
 

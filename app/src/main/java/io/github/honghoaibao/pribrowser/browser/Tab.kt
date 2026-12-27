@@ -1,5 +1,6 @@
 package io.github.honghoaibao.pribrowser.browser
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,9 @@ class Tab(val id: Long, val isPrivate: Boolean, session: GeckoSession, val paren
 
     /** Kept apart from [state]: it changes many times per page load. */
     var progress by mutableIntStateOf(0)
+
+    /** Preview for the tab switcher, kept in memory only and never taken of private tabs. */
+    var thumbnail by mutableStateOf<Bitmap?>(null)
 
     /** Address to load once the tab is shown and the ad blocker is ready. */
     var pendingUrl: String? = null

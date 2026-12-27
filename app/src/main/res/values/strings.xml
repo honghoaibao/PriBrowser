@@ -88,4 +88,12 @@
     <string name="open_in_new_tab">Mở trong thẻ mới</string>
     <string name="open_in_private_tab">Mở trong thẻ ẩn danh</string>
     <string name="copy_link">Sao chép liên kết</string>
+
+    <string name="tagline">Nhanh · Riêng tư · Bảo mật</string>
+    <string name="protection_on">Đang chặn quảng cáo và trình theo dõi</string>
+    <string name="protection_off">Đã tắt chặn quảng cáo, vẫn chống theo dõi</string>
+    <string name="protection_starting">Đang khởi động lớp bảo vệ…</string>
+    <string name="protection_failed">Chặn quảng cáo chưa chạy được</string>
+    <string name="saved_pages">Trang đã lưu</string>
+    <string name="private_tab">Ẩn danh</string>
 </resources>

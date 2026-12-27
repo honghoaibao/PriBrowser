@@ -61,7 +61,11 @@ class SessionDelegates(
     }
 
     override fun onPageStart(session: GeckoSession, url: String) {
-        if (session === tab.session) tab.progress = 0
+        if (session === tab.session) {
+            tab.progress = 0
+            // The preview shows the previous page.
+            tab.thumbnail = null
+        }
         update(session) { it.copy(isLoading = true, isSecure = false) }
         host.onPageStarted(tab, session)
     }

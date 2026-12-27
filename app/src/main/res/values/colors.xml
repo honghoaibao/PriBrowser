@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launcher_background">#1B5E7A</color>
+    <!-- Matches the Compose background so there is no flash at startup. -->
+    <color name="window_background">#F6F7FB</color>
 </resources>
